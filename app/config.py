@@ -26,6 +26,7 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "deepseek-chat")
 AMAP_API_KEY = os.getenv("AMAP_API_KEY") or os.getenv("AMAP_WEB_SERVICE_KEY", "")
 AMAP_WEB_SERVICE_KEY = AMAP_API_KEY
 CAMPUSLIFE_DINING_URL = os.getenv("CAMPUSLIFE_DINING_URL", "")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 
 
 FEISHU_APP_ID = os.getenv("FEISHU_APP_ID", "")

@@ -10,6 +10,77 @@ from app.tools.places import run_place_tools
 from app.tools.tours import is_tour_intent, run_tour_tools
 
 
+def is_context_dependent_question(question: str) -> bool:
+    return any(
+        word in question
+        for word in [
+            "这个",
+            "那个",
+            "这里",
+            "那里",
+            "刚刚",
+            "上面",
+            "前面",
+            "继续",
+            "再",
+            "它",
+            "他",
+            "她",
+            "去年",
+            "今年",
+            "明年",
+        ]
+    )
+
+
+def build_contextual_search_queries(request: ChatRequest) -> list[str]:
+    profile = request.profile
+    profile_parts = []
+    if profile:
+        for value in [
+            profile.role,
+            profile.campus,
+            profile.grade,
+            profile.college,
+            profile.major,
+            profile.dorm_area,
+        ]:
+            if value:
+                profile_parts.append(str(value))
+
+    queries = [request.message]
+
+    if profile_parts:
+        queries.append(f"{request.message} {' '.join(profile_parts)}")
+
+    if request.history and is_context_dependent_question(request.message):
+        recent = " ".join(item.content for item in request.history[-4:])
+        queries.append(f"{recent} {request.message}")
+
+    if profile and profile.role == "parent":
+        queries.append(
+            f"{request.message} 家长 陪同 报到 接送 住宿 安全 医疗 缴费 防诈骗 孩子适应"
+        )
+
+    return list(dict.fromkeys(query for query in queries if query.strip()))
+
+
+def search_agent_contexts(request: ChatRequest, top_k: int = 5) -> list[dict]:
+    merged = []
+    seen = set()
+
+    for query in build_contextual_search_queries(request):
+        for item in search_knowledge(query, top_k=top_k):
+            key = (item.get("source"), item.get("title"), item.get("content"))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+
+    merged.sort(key=lambda item: item.get("score", 0), reverse=True)
+    return merged[:top_k]
+
+
 def merge_parent_contexts(results: list[dict], question: str) -> list[dict]:
     parent_hint = "家长 陪同 报到 接送 住宿 安全 医疗 缴费 防诈骗"
     if "适应" in question or "离家" in question or "大学" in question:
@@ -118,9 +189,29 @@ def build_dining_fallback_answer(dining_result: dict) -> str:
     return f"{prefix}可以先看看：{'、'.join(names[:3])}。下方卡片里可以继续查看详情或发起导航。"
 
 
+def answer_with_llm_or_fallback(
+    request: ChatRequest,
+    results: list[dict],
+    tool_results: list[dict],
+    fallback_answer: str,
+) -> tuple[str, bool]:
+    answer, used_llm = generate_answer(
+        question=request.message,
+        contexts=results,
+        history=request.history,
+        profile=request.profile,
+        tool_results=tool_results,
+        model=request.model,
+        timeout=12,
+    )
+    if used_llm:
+        return answer, True
+    return fallback_answer, False
+
+
 def chat_with_agent(request: ChatRequest) -> ChatResponse:
     # Static official tools are deterministic; route and dining tools still use the LLM planner.
-    results = search_knowledge(request.message)
+    results = search_agent_contexts(request)
     if request.profile and request.profile.role == "parent":
         results = merge_parent_contexts(results, request.message)
 
@@ -130,10 +221,16 @@ def chat_with_agent(request: ChatRequest) -> ChatResponse:
     tool_results.extend(calendar_result["tool_results"])
 
     if calendar_result["cards"]:
+        answer, used_llm = answer_with_llm_or_fallback(
+            request,
+            results,
+            tool_results,
+            build_calendar_answer(calendar_result),
+        )
         return ChatResponse(
-            answer=build_calendar_answer(calendar_result),
+            answer=answer,
             sources=results,
-            used_llm=False,
+            used_llm=used_llm,
             cards=calendar_result["cards"],
         )
 
@@ -154,10 +251,16 @@ def chat_with_agent(request: ChatRequest) -> ChatResponse:
     tool_results.extend(tour_result["tool_results"])
 
     if tour_result["cards"]:
+        answer, used_llm = answer_with_llm_or_fallback(
+            request,
+            results,
+            tool_results,
+            build_tour_answer(tour_result),
+        )
         return ChatResponse(
-            answer=build_tour_answer(tour_result),
+            answer=answer,
             sources=results,
-            used_llm=False,
+            used_llm=used_llm,
             cards=tour_result["cards"],
         )
 
@@ -173,10 +276,16 @@ def chat_with_agent(request: ChatRequest) -> ChatResponse:
         )
 
     if checklist_result["cards"] and not parent_result["cards"]:
+        answer, used_llm = answer_with_llm_or_fallback(
+            request,
+            results,
+            tool_results,
+            build_checklist_answer(checklist_result),
+        )
         return ChatResponse(
-            answer=build_checklist_answer(checklist_result),
+            answer=answer,
             sources=results,
-            used_llm=False,
+            used_llm=used_llm,
             cards=checklist_result["cards"],
         )
 

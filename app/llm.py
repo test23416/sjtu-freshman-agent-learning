@@ -49,21 +49,62 @@ def clean_context_text(text: str, max_chars: int = 520) -> str:
     return text[:max_chars].rstrip() + "..."
 
 
-def generate_fallback_answer(question: str, contexts: list[dict], profile=None) -> str:
+def infer_question_topic(question: str) -> str:
+    if any(word in question for word in ["路线", "怎么走", "怎么去", "导航", "在哪", "位置"]):
+        return "route"
+    if any(word in question for word in ["食堂", "吃饭", "吃什么", "不挤", "拥挤", "推荐吃"]):
+        return "dining"
+    if any(word in question for word in ["校历", "放假", "寒假", "暑假", "开学", "考试周", "节假日"]):
+        return "calendar"
+    if any(word in question for word in ["清单", "准备什么", "要带什么", "报到", "手续", "材料"]):
+        return "checklist"
+    if any(word in question for word in ["家长", "送孩子", "陪同", "孩子", "防诈骗", "适应"]):
+        return "parent"
+    return "general"
+
+
+def context_summary(contexts: list[dict], limit: int = 3) -> str:
+    snippets = []
+    for item in contexts[:limit]:
+        title = item.get("title") or "相关资料"
+        content = clean_context_text(item.get("content", ""), max_chars=360)
+        if content:
+            snippets.append(f"{title}：{content}")
+    return "\n".join(snippets)
+
+
+def generate_fallback_answer(
+    question: str,
+    contexts: list[dict],
+    profile=None,
+    tool_results: list[dict] | None = None,
+) -> str:
     best_content = clean_context_text(contexts[0]["content"]) if contexts else ""
     official_note = "具体安排以学校或学院最新通知为准。"
     best_source = contexts[0].get("source", "") if contexts else ""
     best_title = contexts[0].get("title", "") if contexts else ""
+    topic = infer_question_topic(question)
+    evidence = context_summary(contexts)
 
     if best_content and ("calendar_text" in best_source or "校历" in best_title):
         return f"{best_content}\n\n{official_note}"
 
+    if tool_results:
+        tool_text = "\n".join(
+            clean_context_text(item.get("content", ""), max_chars=260)
+            for item in tool_results[:3]
+            if item.get("content")
+        ).strip()
+        if tool_text and topic in {"route", "dining", "calendar", "checklist"}:
+            return f"{tool_text}\n\n{official_note}"
+
     if profile_role(profile) == "parent":
         if best_content:
             return (
-                "家长陪同报到时，可以重点关注材料核验、缴费状态、交通接送、宿舍入住、"
-                "安全防诈骗和孩子适应情况。\n\n"
-                f"{best_content}\n\n"
+                "家长可以优先把事情拆成几类来确认：材料和缴费是否完成、到校路线是否清楚、"
+                "宿舍入住是否顺利、孩子是否知道遇到问题该找谁。涉及转账、陌生链接或非官方群通知时，"
+                "建议先核实来源。\n\n"
+                f"{evidence or best_content}\n\n"
                 f"{official_note}"
             )
 
@@ -75,12 +116,15 @@ def generate_fallback_answer(question: str, contexts: list[dict], profile=None) 
         )
 
     if best_content:
-        return (
-            "报到当天可以先确认报到点、所需材料、宿舍入住、校园卡和学院通知；"
-            "如果还有体检、班会、入学教育等安排，也建议当天一起核对清楚。\n\n"
-            f"{best_content}\n\n"
-            f"{official_note}"
-        )
+        topic_prefix = {
+            "route": "可以先确认起点、终点和校区；如果你已经授权定位，我会优先按当前位置规划。",
+            "dining": "可以先按校区、距离、口味和拥挤程度来选；实时拥挤度不可用时，就先参考本地食堂资料。",
+            "calendar": "校历类问题建议优先看当前学年的官方校历文件，假期和考试周以最新版本为准。",
+            "checklist": "准备事项可以按到校前、报到当天、入学后一周分阶段处理，避免临时漏材料。",
+            "parent": "如果是家长陪同，重点是确认材料、缴费、路线、宿舍入住、安全和孩子适应情况。",
+            "general": "可以先按下面这些信息判断；如果你补充校区、学院或具体场景，我能给得更贴近。",
+        }[topic]
+        return f"{topic_prefix}\n\n{evidence or best_content}\n\n{official_note}"
 
     return (
         "这个问题我暂时没有找到非常明确的资料。建议你补充校区、学院或具体场景，"
@@ -117,11 +161,16 @@ def build_prompt(
 - 直接给建议，不要复述“你问的是……”。
 - 不要说“我查到了一段资料”“我在知识库中找到”“资料显示”等暴露内部检索过程的话。
 - 不要暴露工具调用、RAG、检索、prompt 等内部过程。
+- 不要把工具结果、参考资料逐条机械复述；先判断用户真正想完成的事，再组织答案。
+- 如果用户问得很宽泛，先给一个可执行的默认建议，并在结尾补一句可以继续细化的方向。
+- 如果用户省略了主语、地点或时间，请结合最近历史和用户资料理解；仍不确定时，只问一个最关键的澄清问题。
 - 使用资料后，只需在末尾提醒“具体安排以学校或学院最新通知为准”。
 - 如果资料不足，也请先给出稳妥的通用建议，再提醒以官方通知为准。
 
 内容要求：
 - 不要编造日期、地点、政策细节、费用、电话或联系人。
+- 有工具卡片时，回答中要自然提示用户可以看下方卡片继续操作，不要重复塞满链接。
+- 涉及清单时，优先按阶段给行动建议；涉及路线时，优先说明起点/终点是否明确；涉及食堂时，优先给 2-3 个选择和理由。
 - 回答校园参观相关问题时，先判断用户参观目的：新生熟悉校园、游客景点打卡、家长陪同入学参观，按目的选择路线，不要默认所有参观需求都是游客路线。
 - 如果工具结果里有 dining_tool 的食堂推荐，即使实时拥挤度或历史偏好暂未获取，也要基于工具给出的本地食堂知识库推荐明确回答。
 - 回答食堂问题时，请区分依据来源：有实时拥挤度就说明实时依据；没有实时拥挤度时说明“先按本地食堂知识库和已记录偏好推荐”。
@@ -154,10 +203,16 @@ def generate_answer(
     profile=None,
     tool_results: list[dict] = None,
     model: str | None = None,
+    timeout: float = 30,
 ) -> tuple[str, bool]:
     if not OPENAI_API_KEY:
         logger.warning("没有读取到 OPENAI_API_KEY，使用本地 fallback 回答")
-        return generate_fallback_answer(question, contexts, profile=profile), False
+        return generate_fallback_answer(
+            question,
+            contexts,
+            profile=profile,
+            tool_results=tool_results,
+        ), False
 
     selected_model = resolve_model(model)
     prompt = build_prompt(
@@ -177,17 +232,28 @@ def generate_answer(
             },
             json={
                 "model": selected_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.3,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "你是上海交通大学新生助手，请自然、准确、实用地帮助新生和家长。",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.45,
             },
-            timeout=30,
+            timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
         return data["choices"][0]["message"]["content"], True
     except Exception:
         logger.exception("LLM 调用失败，已使用 fallback 回答: model=%s", selected_model)
-        return generate_fallback_answer(question, contexts, profile=profile), False
+        return generate_fallback_answer(
+            question,
+            contexts,
+            profile=profile,
+            tool_results=tool_results,
+        ), False
 
 
 def fallback_visit_type(question: str, profile=None) -> str:

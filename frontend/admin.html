@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>知识库管理 - 交大新生助手</title>
+    <link rel="stylesheet" href="./admin.css" />
+  </head>
+  <body>
+    <main class="page">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">管理员后台</p>
+          <h1>交大新生助手知识库管理</h1>
+          <p class="subtitle">上传 PDF 后自动转换为 Markdown，写入本地知识库并刷新检索。</p>
+        </div>
+        <a class="home-link" href="/">返回聊天</a>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">
+          <h2>上传资料</h2>
+          <span id="statusText" class="status">等待操作</span>
+        </div>
+
+        <form id="uploadForm" class="form">
+          <label>
+            管理密码
+            <input id="adminPassword" type="password" autocomplete="current-password" placeholder="请输入 ADMIN_PASSWORD" required />
+          </label>
+
+          <label>
+            资料标题
+            <input id="titleInput" type="text" placeholder="例如：2026 新生手册" required />
+          </label>
+
+          <div class="grid">
+            <label>
+              资料类型
+              <select id="categorySelect">
+                <option value="freshman_handbook">新生手册</option>
+                <option value="onboarding_process">报到流程</option>
+                <option value="registration_materials">材料清单</option>
+                <option value="campus_life">校园生活</option>
+                <option value="parent_guide">家长指南</option>
+                <option value="academic_calendar">校历文字版</option>
+                <option value="other">其他资料</option>
+              </select>
+            </label>
+
+            <label>
+              年份/学年
+              <input id="yearInput" type="text" placeholder="例如：2026 或 2026-2027" />
+            </label>
+          </div>
+
+          <label>
+            PDF 文件
+            <input id="fileInput" type="file" accept="application/pdf,.pdf" required />
+          </label>
+
+          <div class="actions">
+            <button id="uploadButton" type="submit">上传并转换</button>
+            <button id="refreshButton" type="button" class="secondary">刷新列表</button>
+            <button id="exportButton" type="button" class="secondary">导出资料包</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">
+          <h2>已导入资料</h2>
+          <span class="muted">删除后会同时移除 PDF 和 Markdown</span>
+        </div>
+        <div id="knowledgeList" class="list"></div>
+      </section>
+    </main>
+
+    <script src="./admin.js"></script>
+  </body>
+</html>

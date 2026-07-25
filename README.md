@@ -29,7 +29,7 @@
 │   ├── schemas.py               # 请求和响应模型
 │   ├── feishu_routes.py         # 飞书事件回调入口
 │   ├── repositories/            # 数据库读写封装
-│   ├── services/                # 用户身份解析等服务
+│   ├── services/                # 用户身份解析、PDF 导入等服务
 │   ├── integrations/            # 外部平台接入
 │   └── tools/                   # 工具层
 │       ├── amap.py              # 高德 POI 与步行路线
@@ -58,8 +58,7 @@
 │   ├── import_pdf_handbook.py   # PDF 新生手册转 Markdown
 │   ├── update_calendar_config.py# 离线更新校历配置/下载校历
 │   └── sync_miniprogram_appid.py
-├── requirements.txt
-└── requirement.txt              # 兼容旧命令，内容与 requirements.txt 保持一致
+└── requirements.txt
 ```
 
 ## 环境要求
@@ -70,21 +69,17 @@
 - campuslife 食堂拥挤度接口，可选；不可用时使用本地食堂资料降级推荐
 - 飞书开放平台自建应用，可选；用于飞书机器人入口
 
+## 快速开始
+
 安装依赖：
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-如果仍使用旧命令，也可以：
-
-```powershell
-pip install -r requirement.txt
-```
-
 ## 配置
 
-在项目根目录创建 `.env`：
+复制 `.env.example` 为 `.env`，再按需填写：
 
 ```env
 OPENAI_API_KEY=你的模型 API Key
@@ -93,6 +88,7 @@ OPENAI_MODEL=deepseek-chat
 AMAP_API_KEY=你的高德 Web Service Key
 # 也兼容旧变量名：AMAP_WEB_SERVICE_KEY
 CAMPUSLIFE_DINING_URL=campuslife 食堂实时拥挤度接口地址
+ADMIN_PASSWORD=知识库管理后台密码
 
 # 飞书机器人，可选
 FEISHU_APP_ID=飞书自建应用 App ID
@@ -100,9 +96,9 @@ FEISHU_APP_SECRET=飞书自建应用 App Secret
 FEISHU_VERIFICATION_TOKEN=飞书事件订阅 Verification Token
 ```
 
-当前前端支持用户在聊天框旁选择模型，后端仍会用 `.env` 中的 `OPENAI_MODEL` 作为默认模型。
+当前前端支持用户在聊天框旁选择模型，后端仍会用 `.env` 中的 `OPENAI_MODEL` 作为默认模型。`.env` 不要提交到 Git；仓库只保留不含密钥的 `.env.example`。
 
-## 启动
+## 本地运行
 
 启动后端：
 
@@ -117,6 +113,16 @@ http://127.0.0.1:8000/
 ```
 
 后端会托管 `frontend/`，建议优先通过后端地址访问，避免直接打开 HTML 时出现“后端未连接”。
+
+常用入口：
+
+```text
+GET  /                 Web 首页和聊天
+GET  /admin            单管理员知识库后台
+GET  /health           服务健康检查
+GET  /api/db/health    数据库连接检查
+POST /api/chat         聊天接口
+```
 
 ## Web 前端
 
@@ -199,6 +205,39 @@ Checklist 在飞书端使用按钮式勾选，勾选状态按飞书用户保存�
 
 低频官方资料采用离线维护机制：维护者定期更新 `data/`，用户查询时直接读取服务器本地资料，不在每次请求时实时抓学校官网。
 
+### 老师后台上传
+
+项目提供单管理员知识库后台：
+
+```text
+GET /admin
+```
+
+使用前需要在本地 `.env` 或云托管环境变量中配置：
+
+```env
+ADMIN_PASSWORD=老师自己的管理密码
+```
+
+老师打开 `/admin` 后输入管理密码，选择资料类型、填写标题和年份，上传 PDF，系统会自动：
+
+- 保存原始 PDF 到 `data/raw/`；
+- 转换 Markdown 到 `data/knowledge/`；
+- 更新 `data/official/knowledge_manifest.json`；
+- 刷新内存中的知识库检索索引。
+
+后台也提供“导出资料包”按钮，会把老师上传后生成的 `data/raw/`、`data/knowledge/` 和 `data/official/knowledge_manifest.json` 打成 zip。下载后可解压合并回本地项目，再提交 Git 或重新部署，避免云托管容器重建后资料丢失。
+
+后台上传只适合单管理员使用。请不要把 `ADMIN_PASSWORD` 写进 Git；云托管中要在服务环境变量里配置。注意：如果部署环境的容器文件系统不是持久化的，重新部署后后台上传的文件可能丢失，正式长期使用建议接入对象存储或持久化挂载。
+
+建议老师的日常维护流程：
+
+1. 打开 `/admin` 上传 PDF。
+2. 上传后在页面里确认资料列表能看到新文件。
+3. 点击“导出资料包”下载 zip。
+4. 把 zip 里的 `data/raw/`、`data/knowledge/`、`data/official/knowledge_manifest.json` 合并回本地仓库。
+5. 本地提交代码并重新部署服务。
+
 ### 新生手册
 
 把 PDF 放入 `data/raw/` 后运行：
@@ -208,6 +247,8 @@ py scripts/import_pdf_handbook.py --all --overwrite
 ```
 
 脚本会把 PDF 转成 `data/knowledge/*.md`，供 RAG 检索。PDF 转换依赖 `pypdf`。
+
+`scripts/import_pdf_handbook.py` 是维护者命令行入口，核心逻辑在 `app/services/pdf_importer.py`，因此 Web 后台和命令行脚本共用同一套 PDF 转 Markdown 行为。
 
 ### 校历
 
@@ -296,10 +337,10 @@ USER_ID_SALT=用于哈希用户标识的随机盐
 alembic upgrade head
 ```
 
-维护者后续修改模型后，可以生成新迁移：
+维护者后续修改数据库模型后，可以生成新迁移：
 
 ```powershell
-alembic revision --autogenerate -m "init user chat database"
+alembic revision --autogenerate -m "describe schema change"
 alembic upgrade head
 ```
 
@@ -340,6 +381,31 @@ DB_NAME
 USER_ID_SALT
 ```
 
+## 腾讯 CloudBase 云托管
+
+项目根目录已包含 `Dockerfile`，容器启动命令为：
+
+```text
+uvicorn app.main:app --host 0.0.0.0 --port 80
+```
+
+云托管控制台建议填写：
+
+- 服务端口：`80`
+- 服务名称：与小程序 `miniprogram/config.js` 中的 `cloudbase.serviceName` 保持一致
+- 云环境 ID：与小程序 `cloudbase.env` 保持一致
+- 环境变量：模型、高德、数据库、`USER_ID_SALT`、`ADMIN_PASSWORD` 等
+
+部署后先测试：
+
+```text
+GET /health
+GET /api/db/health
+POST /api/chat
+```
+
+如果只改了后端或 `data/`，重新部署云托管即可；如果改了 `miniprogram/`，还需要在微信开发者工具里重新上传小程序体验版。
+
 测试数据库 API：
 
 ```powershell
@@ -349,6 +415,15 @@ python -m pytest -q tests/test_database_api.py
 本次数据库相关文件主要包括：`app/database.py`、`app/models.py`、`app/repositories/`、`app/services/identity.py`、`alembic.ini`、`alembic/`、`tests/test_database_api.py`，以及 `app/routes.py`、`app/schemas.py` 和小程序聊天页的适配。
 
 ## 测试建议
+
+代码级检查：
+
+```powershell
+python -m compileall app scripts
+python -m pytest -q tests/test_database_api.py tests/test_admin_api.py
+node --check frontend/admin.js
+node --check miniprogram/pages/chat/chat.js
+```
 
 启动后端后可以尝试：
 
