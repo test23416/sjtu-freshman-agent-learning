@@ -1,40 +1,55 @@
 <view class="page">
   <view class="settings">
-    <view class="field">
-      <text class="label">后端 API</text>
-      <input class="input" value="{{apiBaseUrl}}" bindinput="onApiInput" placeholder="http://127.0.0.1:8000" />
-    </view>
-
-    <view class="profile-grid">
-      <view class="field">
-        <text class="label">身份</text>
-        <picker range="{{roleOptions}}" value="{{roleIndex}}" bindchange="onRoleChange">
-          <view class="picker">{{roleOptions[roleIndex]}}</view>
-        </picker>
+    <view class="settings-head">
+      <view class="settings-copy">
+        <text class="settings-title">交大新生助手</text>
+        <text class="settings-subtitle">
+          {{roleOptions[roleIndex]}} · {{profile.campus || '未选校区'}} · {{currentLocation ? '已定位' : '未定位'}}
+        </text>
       </view>
-      <view class="field">
-        <text class="label">校区</text>
-        <input class="input" data-key="campus" value="{{profile.campus}}" bindinput="onProfileInput" placeholder="闵行校区" />
-      </view>
-      <view class="field">
-        <text class="label">学院</text>
-        <input class="input" data-key="college" value="{{profile.college}}" bindinput="onProfileInput" placeholder="学院" />
-      </view>
-      <view class="field">
-        <text class="label">宿舍</text>
-        <input class="input" data-key="dorm_area" value="{{profile.dorm_area}}" bindinput="onProfileInput" placeholder="东区" />
-      </view>
-    </view>
-
-    <view class="location-row">
-      <button size="mini" class="secondary small" loading="{{locating}}" disabled="{{locating}}" bindtap="locateMe">
-        {{currentLocation ? '已定位，重新定位' : '点击定位'}}
+      <button size="mini" class="secondary small" bindtap="toggleSettings">
+        {{settingsExpanded ? '收起' : '设置'}}
       </button>
-      <text class="location-text">{{currentLocation ? '导航会使用当前位置作为起点' : '食堂导航和路线问题需要定位'}}</text>
+    </view>
+
+    <view wx:if="{{settingsExpanded}}" class="settings-body">
+      <view class="field">
+        <text class="label">后端 API</text>
+        <input class="input" value="{{apiBaseUrl}}" bindinput="onApiInput" placeholder="http://127.0.0.1:8000" />
+        <text class="hint">当前优先使用：{{backendStatusText}}</text>
+      </view>
+
+      <view class="profile-grid">
+        <view class="field">
+          <text class="label">身份</text>
+          <picker range="{{roleOptions}}" value="{{roleIndex}}" bindchange="onRoleChange">
+            <view class="picker">{{roleOptions[roleIndex]}}</view>
+          </picker>
+        </view>
+        <view class="field">
+          <text class="label">校区</text>
+          <input class="input" data-key="campus" value="{{profile.campus}}" bindinput="onProfileInput" placeholder="闵行校区" />
+        </view>
+        <view class="field">
+          <text class="label">学院</text>
+          <input class="input" data-key="college" value="{{profile.college}}" bindinput="onProfileInput" placeholder="学院" />
+        </view>
+        <view class="field">
+          <text class="label">宿舍</text>
+          <input class="input" data-key="dorm_area" value="{{profile.dorm_area}}" bindinput="onProfileInput" placeholder="东区" />
+        </view>
+      </view>
+
+      <view class="location-row">
+        <button size="mini" class="secondary small" loading="{{locating}}" disabled="{{locating}}" bindtap="locateMe">
+          {{currentLocation ? '已定位，重新定位' : '点击定位'}}
+        </button>
+        <text class="location-text">{{currentLocation ? '导航会使用当前位置作为起点' : '食堂导航和路线问题需要定位'}}</text>
+      </view>
     </view>
   </view>
 
-  <scroll-view class="chat" scroll-y enhanced>
+  <scroll-view class="chat" scroll-y enhanced scroll-into-view="{{scrollIntoView}}" scroll-with-animation>
     <view wx:if="{{messages.length === 0}}" class="empty">
       可以问入学准备、家长陪同、校园路线、食堂推荐或校历安排。
     </view>
@@ -63,7 +78,12 @@
                   <view class="group">
                     <view class="group-title">{{group.title}}</view>
                     <block wx:for="{{group.items}}" wx:for-item="entry" wx:key="id">
-                      <view class="check-row {{entry.checked ? 'checked' : ''}}" data-id="{{entry.id}}" bindtap="toggleChecklistItem">
+                      <view
+                        class="check-row {{entry.checked ? 'checked' : ''}}"
+                        data-id="{{entry.id}}"
+                        data-checklist-key="{{card.type === 'parent_checklist' ? 'parent_checklist' : 'freshman_checklist'}}"
+                        bindtap="toggleChecklistItem"
+                      >
                         <view class="box">{{entry.checked ? '✓' : ''}}</view>
                         <view class="check-text">{{entry.text}}</view>
                         <view class="priority {{entry.priority}}">{{entry.priority}}</view>
@@ -172,6 +192,7 @@
         </view>
       </view>
     </block>
+    <view id="chat-bottom" class="chat-bottom"></view>
   </scroll-view>
 
   <view class="composer">

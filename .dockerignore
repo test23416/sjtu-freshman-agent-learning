@@ -1,0 +1,13 @@
+.venv
+__pycache__
+**/__pycache__/
+*.pyc
+.git
+.gitignore
+.env
+.pytest_cache
+.cache
+.idea
+.vscode
+sjtu-agent-main.zip
+miniprogram/project.private.config.json

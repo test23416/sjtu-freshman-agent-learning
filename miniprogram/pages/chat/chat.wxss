@@ -1,7 +1,11 @@
 .page {
-  min-height: 100vh;
-  padding: 24rpx;
+  height: 100vh;
+  padding: 18rpx 20rpx 240rpx;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #eef2f7;
 }
 
 .settings,
@@ -14,8 +18,41 @@
 }
 
 .settings {
-  padding: 20rpx;
-  margin-bottom: 20rpx;
+  flex: 0 0 auto;
+  padding: 18rpx;
+  margin-bottom: 16rpx;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.settings-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.settings-title {
+  color: #162033;
+  font-size: 30rpx;
+  font-weight: 900;
+}
+
+.settings-subtitle {
+  color: #667085;
+  font-size: 22rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-body {
+  margin-top: 18rpx;
 }
 
 .profile-grid {
@@ -49,6 +86,11 @@
   font-weight: 700;
 }
 
+.hint {
+  color: #667085;
+  font-size: 22rpx;
+}
+
 .input,
 .picker {
   min-height: 72rpx;
@@ -62,8 +104,9 @@
 }
 
 .chat {
-  height: calc(100vh - 430rpx);
-  min-height: 520rpx;
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
 }
 
 .empty {
@@ -77,20 +120,25 @@
 }
 
 .message {
-  max-width: 92%;
+  max-width: 88%;
   margin-bottom: 20rpx;
-  padding: 20rpx;
+  padding: 18rpx 20rpx;
   line-height: 1.65;
+  border-radius: 18rpx;
+  box-shadow: 0 8rpx 24rpx rgba(22, 32, 51, 0.07);
 }
 
 .message.user {
   margin-left: auto;
-  background: #eaf2ff;
-  border-color: rgba(31, 111, 235, 0.18);
+  background: #1f6feb;
+  color: #ffffff;
+  border-color: rgba(31, 111, 235, 0.16);
+  border-bottom-right-radius: 6rpx;
 }
 
 .message.assistant {
   margin-right: auto;
+  border-bottom-left-radius: 6rpx;
 }
 
 .role {
@@ -98,6 +146,11 @@
   color: #344054;
   font-size: 24rpx;
   font-weight: 800;
+}
+
+.message.user .role,
+.message.user .content {
+  color: #ffffff;
 }
 
 .content {
@@ -330,13 +383,24 @@
 }
 
 .composer {
-  margin-top: 18rpx;
-  padding: 18rpx;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 16rpx 20rpx calc(18rpx + env(safe-area-inset-bottom));
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  border-radius: 22rpx 22rpx 0 0;
+  box-sizing: border-box;
 }
 
 .textarea {
   width: 100%;
-  min-height: 92rpx;
+  min-height: 76rpx;
+  max-height: 180rpx;
   padding: 16rpx;
   border: 1rpx solid #d8dee8;
   border-radius: 12rpx;
@@ -350,6 +414,10 @@
   align-items: center;
   gap: 14rpx;
   margin-top: 14rpx;
+}
+
+.chat-bottom {
+  height: 24rpx;
 }
 
 .model-picker {

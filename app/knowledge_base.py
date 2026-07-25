@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-KNOWLEDGE_DIR = Path("data/knowledge")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+KNOWLEDGE_DIR = PROJECT_ROOT / "data" / "knowledge"
 logger = logging.getLogger(__name__)
 
 _ASCII_WORD_RE = re.compile(r"[a-zA-Z0-9_]+")

@@ -24,8 +24,12 @@
 │   ├── agent.py                 # Agent 编排：RAG、工具、LLM 回答
 │   ├── llm.py                   # LLM 调用、工具规划、参观目的分类
 │   ├── knowledge_base.py        # 本地 Markdown/文本知识库检索
+│   ├── database.py              # SQLAlchemy 引擎和 Session 配置
+│   ├── models.py                # 用户、会话、消息、清单进度、反馈表模型
 │   ├── schemas.py               # 请求和响应模型
 │   ├── feishu_routes.py         # 飞书事件回调入口
+│   ├── repositories/            # 数据库读写封装
+│   ├── services/                # 用户身份解析等服务
 │   ├── integrations/            # 外部平台接入
 │   └── tools/                   # 工具层
 │       ├── amap.py              # 高德 POI 与步行路线
@@ -49,6 +53,7 @@
 │   ├── app.js
 │   └── config.js
 ├── miniprogram/                 # 微信小程序前端
+├── alembic/                     # 数据库迁移
 ├── scripts/
 │   ├── import_pdf_handbook.py   # PDF 新生手册转 Markdown
 │   ├── update_calendar_config.py# 离线更新校历配置/下载校历
@@ -85,7 +90,8 @@ pip install -r requirement.txt
 OPENAI_API_KEY=你的模型 API Key
 OPENAI_BASE_URL=你的模型服务地址，例如 https://example.com/api/v1
 OPENAI_MODEL=deepseek-chat
-AMAP_WEB_SERVICE_KEY=你的高德 Web Service Key
+AMAP_API_KEY=你的高德 Web Service Key
+# 也兼容旧变量名：AMAP_WEB_SERVICE_KEY
 CAMPUSLIFE_DINING_URL=campuslife 食堂实时拥挤度接口地址
 
 # 飞书机器人，可选
@@ -257,6 +263,90 @@ data/checklists/parent_checklist.json
 - 校历/checklist 缺失：返回友好提示，不暴露 traceback。
 - Web/小程序请求失败：显示“暂时连接不上服务，请稍后再试。”
 - 飞书回复失败：服务端记录日志，用户不会看到 Python traceback。
+
+## 数据库持久化
+
+项目新增了可选数据库层，用于保存用户画像、会话记录、Checklist 进度和反馈；本地 Markdown 知识库仍然保留在 `data/knowledge/`，不会迁移进数据库。
+
+本地开发可以直接使用 SQLite：
+
+```env
+DB_DRIVER=sqlite
+DB_NAME=./dev.db
+USER_ID_SALT=本地开发用随机字符串
+```
+
+生产环境使用 MySQL 8，建议字符集使用 `utf8mb4`：
+
+```env
+DB_DRIVER=mysql+pymysql
+DB_HOST=你的 MySQL 地址
+DB_PORT=3306
+DB_USER=数据库用户名
+DB_PASSWORD=数据库密码
+DB_NAME=数据库名
+USER_ID_SALT=用于哈希用户标识的随机盐
+```
+
+后端会优先读取 `DATABASE_URL`；如果未配置，则使用 `DB_DRIVER`、`DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` 通过 SQLAlchemy `URL.create` 组装连接地址。不要把数据库密码、API Key 或真实微信 openid 写入代码或提交到 Git。
+
+数据库迁移使用 Alembic。首次初始化或生产部署前执行：
+
+```powershell
+alembic upgrade head
+```
+
+维护者后续修改模型后，可以生成新迁移：
+
+```powershell
+alembic revision --autogenerate -m "init user chat database"
+alembic upgrade head
+```
+
+Docker 或云托管启动时不自动执行 migration，避免多实例同时迁移；请在部署前单独运行迁移命令。
+
+新增表关系：
+
+- `users`：只保存哈希后的 `user_key`，不保存原始微信 openid。
+- `user_profiles`：一名用户一份画像，保存校区、年级、专业和角色。
+- `chat_sessions`：用户的多轮会话。
+- `chat_messages`：会话消息，保存回答、sources、cards、used_llm。
+- `checklist_progress`：只保存用户勾选状态，不复制固定 checklist 文案。
+- `feedback`：保存点赞/点踩和可选文字反馈。
+
+新增 API：
+
+```text
+GET    /api/profile
+PUT    /api/profile
+GET    /api/sessions
+POST   /api/sessions
+GET    /api/sessions/{session_id}/messages
+DELETE /api/sessions/{session_id}
+GET    /api/checklists/{checklist_key}/progress
+PUT    /api/checklists/{checklist_key}/progress
+POST   /api/feedback
+```
+
+云托管需要继续配置原有模型和地图变量，并增加：
+
+```text
+DB_DRIVER
+DB_HOST
+DB_PORT
+DB_USER
+DB_PASSWORD
+DB_NAME
+USER_ID_SALT
+```
+
+测试数据库 API：
+
+```powershell
+python -m pytest -q tests/test_database_api.py
+```
+
+本次数据库相关文件主要包括：`app/database.py`、`app/models.py`、`app/repositories/`、`app/services/identity.py`、`alembic.ini`、`alembic/`、`tests/test_database_api.py`，以及 `app/routes.py`、`app/schemas.py` 和小程序聊天页的适配。
 
 ## 测试建议
 

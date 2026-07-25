@@ -1,8 +1,21 @@
 const app = getApp();
 
 const STORAGE_KEY = "sjtu_miniprogram_chat_history";
+const STORAGE_SESSION_KEY = "sjtu_miniprogram_current_session_id";
 const CHECKLIST_STORAGE_KEY = "sjtu_miniprogram_checklist_state";
-const ROUTE_WORDS = ["怎么去", "怎么到", "怎么走", "路线", "导航", "开车", "接送", "去", "到"];
+const REQUEST_TIMEOUT_MS = 60000;
+const CLOUD_RETRY_DELAY_MS = 700;
+const ROUTE_WORDS = [
+  "怎么去",
+  "怎么到",
+  "怎么走",
+  "路线",
+  "导航",
+  "开车",
+  "接送",
+  "去",
+  "到",
+];
 const FRIENDLY_SERVICE_ERROR = "暂时连接不上服务，请稍后再试。";
 
 function routeLike(text) {
@@ -10,7 +23,9 @@ function routeLike(text) {
 }
 
 function safeText(value, fallback = "") {
-  return value === undefined || value === null || value === "" ? fallback : String(value);
+  return value === undefined || value === null || value === ""
+    ? fallback
+    : String(value);
 }
 
 function loadChecklistState() {
@@ -22,7 +37,11 @@ function saveChecklistState(state) {
 }
 
 function hasCoordinate(place) {
-  return place && Number.isFinite(Number(place.lng)) && Number.isFinite(Number(place.lat));
+  return (
+    place &&
+    Number.isFinite(Number(place.lng)) &&
+    Number.isFinite(Number(place.lat))
+  );
 }
 
 function toMapPoint(point) {
@@ -32,7 +51,7 @@ function toMapPoint(point) {
 
   return {
     longitude: Number(point.lng),
-    latitude: Number(point.lat)
+    latitude: Number(point.lat),
   };
 }
 
@@ -99,7 +118,7 @@ function buildRouteMapData(card) {
   if (points.length === 0) {
     return {
       can_draw: false,
-      message: "暂时没有可绘制的路线。可以先点击定位，再重新发送路线问题。"
+      message: "暂时没有可绘制的路线。可以先点击定位，再重新发送路线问题。",
     };
   }
 
@@ -113,7 +132,7 @@ function buildRouteMapData(card) {
       ...startPoint,
       title: "起点",
       width: 26,
-      height: 26
+      height: 26,
     });
   }
 
@@ -123,7 +142,7 @@ function buildRouteMapData(card) {
       ...endPoint,
       title: "终点",
       width: 26,
-      height: 26
+      height: 26,
     });
   }
 
@@ -138,9 +157,9 @@ function buildRouteMapData(card) {
         color: "#1f6feb",
         width: 6,
         dottedLine: false,
-        arrowLine: true
-      }
-    ]
+        arrowLine: true,
+      },
+    ],
   };
 }
 
@@ -151,7 +170,7 @@ function buildTourMapData(card) {
   if (points.length === 0) {
     return {
       can_draw: false,
-      message: "这条参观路线暂时没有可绘制的坐标。"
+      message: "这条参观路线暂时没有可绘制的坐标。",
     };
   }
 
@@ -162,9 +181,10 @@ function buildTourMapData(card) {
     markers: points.map((point, index) => ({
       id: index + 1,
       ...point,
-      title: stops[index].title || stops[index].place_name || `第 ${index + 1} 站`,
+      title:
+        stops[index].title || stops[index].place_name || `第 ${index + 1} 站`,
       width: 26,
-      height: 26
+      height: 26,
     })),
     polyline:
       points.length >= 2
@@ -174,20 +194,26 @@ function buildTourMapData(card) {
               color: "#1f6feb",
               width: 5,
               dottedLine: false,
-              arrowLine: true
-            }
+              arrowLine: true,
+            },
           ]
-        : []
+        : [],
   };
 }
 
 function tourTypeLabel(visitType) {
-  return {
-    freshman_orientation: "新生熟悉",
-    scenic_tour: "景点打卡",
-    parent_visit: "家长参观",
-    unknown: "校园参观"
-  }[visitType] || "校园参观";
+  return (
+    {
+      freshman_orientation: "新生熟悉",
+      scenic_tour: "景点打卡",
+      parent_visit: "家长参观",
+      unknown: "校园参观",
+    }[visitType] || "校园参观"
+  );
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 Page({
@@ -196,6 +222,14 @@ Page({
 
   data: {
     apiBaseUrl: app.globalData.defaultApiBaseUrl,
+    cloudEnvId: app.globalData.cloudEnvId,
+    cloudServiceName: app.globalData.cloudServiceName,
+    useCloudContainer: app.globalData.useCloudContainer,
+    backendStatusText: app.globalData.useCloudContainer
+      ? `微信云托管：${app.globalData.cloudServiceName}`
+      : app.globalData.defaultApiBaseUrl,
+    settingsExpanded: false,
+    scrollIntoView: "",
     inputText: "",
     sending: false,
     locating: false,
@@ -207,37 +241,56 @@ Page({
       { label: "DeepSeek V4 Flash（常规）", value: "deepseek-chat" },
       { label: "DeepSeek V4 Flash（思考）", value: "deepseek-reasoner" },
       { label: "MiniMax-M2.7", value: "minimax-m2.7" },
-      { label: "Qwen3.6-27B", value: "qwen3.6-27b" }
+      { label: "Qwen3.6-27B", value: "qwen3.6-27b" },
     ],
-    modelLabels: ["DeepSeek V4 Flash（常规）", "DeepSeek V4 Flash（思考）", "MiniMax-M2.7", "Qwen3.6-27B"],
+    modelLabels: [
+      "DeepSeek V4 Flash（常规）",
+      "DeepSeek V4 Flash（思考）",
+      "MiniMax-M2.7",
+      "Qwen3.6-27B",
+    ],
     modelIndex: 0,
     profile: {
       campus: "",
       college: "",
       major: "",
-      dorm_area: ""
+      dorm_area: "",
     },
-    messages: []
+    messages: [],
+    currentSessionId: "",
   },
 
   onLoad() {
     const saved = wx.getStorageSync(STORAGE_KEY);
+    const savedSessionId = wx.getStorageSync(STORAGE_SESSION_KEY) || "";
     if (Array.isArray(saved)) {
       this.setData({
+        currentSessionId: savedSessionId,
         messages: saved.map((message) => ({
           ...message,
-          cards: this.normalizeCards(message.cards)
-        }))
-      });
+          cards: this.normalizeCards(message.cards),
+        })),
+      }, () => this.scrollToBottom());
+    } else {
+      this.setData({ currentSessionId: savedSessionId });
     }
+    this.loadProfile();
+    this.loadChecklistProgress("freshman_checklist");
+    this.loadChecklistProgress("parent_checklist");
   },
 
   onApiInput(event) {
     this.setData({ apiBaseUrl: event.detail.value.trim() });
   },
 
+  toggleSettings() {
+    this.setData({
+      settingsExpanded: !this.data.settingsExpanded,
+    });
+  },
+
   onRoleChange(event) {
-    this.setData({ roleIndex: Number(event.detail.value) });
+    this.setData({ roleIndex: Number(event.detail.value) }, () => this.saveProfile());
   },
 
   onModelChange(event) {
@@ -247,8 +300,8 @@ Page({
   onProfileInput(event) {
     const key = event.currentTarget.dataset.key;
     this.setData({
-      [`profile.${key}`]: event.detail.value
-    });
+      [`profile.${key}`]: event.detail.value,
+    }, () => this.saveProfile());
   },
 
   onInput(event) {
@@ -258,7 +311,16 @@ Page({
   clearChat() {
     this.cancelResponse();
     wx.removeStorageSync(STORAGE_KEY);
-    this.setData({ messages: [], error: "" });
+    wx.removeStorageSync(STORAGE_SESSION_KEY);
+    this.setData({ messages: [], error: "", currentSessionId: "" });
+  },
+
+  scrollToBottom() {
+    this.setData({ scrollIntoView: "" }, () => {
+      wx.nextTick(() => {
+        this.setData({ scrollIntoView: "chat-bottom" });
+      });
+    });
   },
 
   buildProfile() {
@@ -269,16 +331,20 @@ Page({
       college: profile.college.trim() || null,
       major: profile.major.trim() || null,
       dorm_area: profile.dorm_area.trim() || null,
-      international_student: false
+      international_student: false,
     };
   },
 
   buildHistory(messages) {
     return messages
-      .filter((message) => !message.thinking && (message.role === "user" || message.role === "assistant"))
+      .filter(
+        (message) =>
+          !message.thinking &&
+          (message.role === "user" || message.role === "assistant"),
+      )
       .map((message) => ({
         role: message.role,
-        content: message.content
+        content: message.content,
       }))
       .slice(-12);
   },
@@ -291,7 +357,7 @@ Page({
           const location = {
             lng: res.longitude,
             lat: res.latitude,
-            accuracy: res.accuracy || null
+            accuracy: res.accuracy || null,
           };
           this.setData({ currentLocation: location, error: "" });
           resolve(location);
@@ -299,7 +365,7 @@ Page({
         fail: (error) => {
           console.error("location failed", error);
           resolve(null);
-        }
+        },
       });
     });
   },
@@ -317,15 +383,15 @@ Page({
       messages: location
         ? this.data.messages.map((message) => ({
             ...message,
-            cards: this.normalizeCards(message.cards)
+            cards: this.normalizeCards(message.cards),
           }))
-        : this.data.messages
+        : this.data.messages,
     });
 
     if (!location) {
       wx.showToast({
         title: "请在微信权限中允许定位",
-        icon: "none"
+        icon: "none",
       });
     }
   },
@@ -342,16 +408,80 @@ Page({
     return this.requestLocation();
   },
 
-  requestChat(payload) {
+  validateChatResponse(data) {
+    if (
+      !data ||
+      typeof data.answer !== "string" ||
+      !Array.isArray(data.cards)
+    ) {
+      console.error("invalid chat response", data);
+      throw new Error("返回格式异常");
+    }
+    return data;
+  },
+
+  async retryCloudRequest(requestFn, label) {
+    try {
+      return await requestFn();
+    } catch (firstError) {
+      console.error(`${label} failed, retrying once`, firstError);
+      await delay(CLOUD_RETRY_DELAY_MS);
+      return requestFn();
+    }
+  },
+
+  requestChatWithCloudContainer(payload) {
+    const env = this.data.cloudEnvId;
+    const serviceName = this.data.cloudServiceName;
+
+    if (!env || !serviceName || !wx.cloud || !wx.cloud.callContainer) {
+      return Promise.reject(new Error("云托管未配置"));
+    }
+
+    return new Promise((resolve, reject) => {
+      wx.cloud.callContainer({
+        config: {
+          env,
+        },
+        path: "/api/chat",
+        method: "POST",
+        timeout: REQUEST_TIMEOUT_MS,
+        header: {
+          "Content-Type": "application/json",
+          "X-WX-SERVICE": serviceName,
+        },
+        data: payload,
+        success: (res) => {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            console.error("cloud chat http error", res.statusCode, res.data);
+            reject(new Error(`云托管返回 ${res.statusCode}`));
+            return;
+          }
+
+          try {
+            resolve(this.validateChatResponse(res.data));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        fail: (error) => {
+          console.error("cloud chat request failed", error);
+          reject(new Error(error.errMsg || "云托管请求失败"));
+        },
+      });
+    });
+  },
+
+  requestChatWithWxRequest(payload) {
     const baseUrl = this.data.apiBaseUrl.replace(/\/$/, "");
 
     return new Promise((resolve, reject) => {
       const task = wx.request({
         url: `${baseUrl}/api/chat`,
         method: "POST",
-        timeout: 30000,
+        timeout: REQUEST_TIMEOUT_MS,
         header: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
         },
         data: payload,
         success: (res) => {
@@ -363,12 +493,11 @@ Page({
             reject(new Error(`后端返回 ${res.statusCode}`));
             return;
           }
-          if (!res.data || typeof res.data.answer !== "string" || !Array.isArray(res.data.cards)) {
-            console.error("invalid chat response", res.data);
-            reject(new Error("返回格式异常"));
-            return;
+          try {
+            resolve(this.validateChatResponse(res.data));
+          } catch (error) {
+            reject(error);
           }
-          resolve(res.data);
         },
         fail: (error) => {
           if (this.currentRequestTask === task) {
@@ -376,11 +505,144 @@ Page({
           }
           console.error("chat request failed", error);
           reject(new Error(error.errMsg || "请求失败"));
-        }
+        },
       });
 
       this.currentRequestTask = task;
     });
+  },
+
+  async requestChat(payload) {
+    if (this.data.useCloudContainer) {
+      try {
+        return await this.retryCloudRequest(
+          () => this.requestChatWithCloudContainer(payload),
+          "cloud chat",
+        );
+      } catch (error) {
+        console.error("cloud container failed", error);
+        throw error;
+      }
+    }
+
+    return this.requestChatWithWxRequest(payload);
+  },
+
+  requestBackend(path, options = {}) {
+    const method = options.method || "GET";
+    const data = options.data || {};
+
+    const requestByCloud = () =>
+      new Promise((resolve, reject) => {
+        if (!this.data.useCloudContainer || !this.data.cloudEnvId || !this.data.cloudServiceName || !wx.cloud || !wx.cloud.callContainer) {
+          reject(new Error("云托管未配置"));
+          return;
+        }
+
+        wx.cloud.callContainer({
+          config: { env: this.data.cloudEnvId },
+          path,
+          method,
+          timeout: REQUEST_TIMEOUT_MS,
+          header: {
+            "Content-Type": "application/json",
+            "X-WX-SERVICE": this.data.cloudServiceName,
+          },
+          data,
+          success: (res) => {
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+              reject(new Error(`云托管返回 ${res.statusCode}`));
+              return;
+            }
+            resolve(res.data);
+          },
+          fail: reject,
+        });
+      });
+
+    const requestByHttp = () =>
+      new Promise((resolve, reject) => {
+        const baseUrl = this.data.apiBaseUrl.replace(/\/$/, "");
+        wx.request({
+          url: `${baseUrl}${path}`,
+          method,
+          timeout: REQUEST_TIMEOUT_MS,
+          header: { "Content-Type": "application/json" },
+          data,
+          success: (res) => {
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+              reject(new Error(`后端返回 ${res.statusCode}`));
+              return;
+            }
+            resolve(res.data);
+          },
+          fail: reject,
+        });
+      });
+
+    if (this.data.useCloudContainer) {
+      return this.retryCloudRequest(requestByCloud, `cloud api ${path}`);
+    }
+
+    return requestByHttp();
+  },
+
+  loadProfile() {
+    this.requestBackend("/api/profile")
+      .then((profile) => {
+        if (!profile) {
+          return;
+        }
+        this.setData({
+          roleIndex: profile.role === "parent" ? 1 : 0,
+          profile: {
+            ...this.data.profile,
+            campus: profile.campus || "",
+            major: profile.major || this.data.profile.major,
+          },
+        });
+      })
+      .catch((error) => console.error("load profile failed", error));
+  },
+
+  saveProfile() {
+    const profile = this.buildProfile();
+    this.requestBackend("/api/profile", {
+      method: "PUT",
+      data: {
+        campus: profile.campus,
+        major: profile.major,
+        role: profile.role,
+      },
+    }).catch((error) => console.error("save profile failed", error));
+  },
+
+  loadChecklistProgress(checklistKey) {
+    this.requestBackend(`/api/checklists/${checklistKey}/progress`)
+      .then((data) => {
+        const progress = data && data.progress ? data.progress : {};
+        const checklistState = loadChecklistState();
+        Object.keys(progress).forEach((itemKey) => {
+          checklistState[itemKey] = Boolean(progress[itemKey]);
+        });
+        saveChecklistState(checklistState);
+        this.setData({
+          messages: this.data.messages.map((message) => ({
+            ...message,
+            cards: this.normalizeCards(message.cards),
+          })),
+        });
+      })
+      .catch((error) => console.error("load checklist progress failed", error));
+  },
+
+  saveChecklistProgress(checklistKey, itemKey, completed) {
+    this.requestBackend(`/api/checklists/${checklistKey}/progress`, {
+      method: "PUT",
+      data: {
+        items: [{ item_key: itemKey, completed }],
+      },
+    }).catch((error) => console.error("save checklist progress failed", error));
   },
 
   normalizeDiningRecommendations(recommendations) {
@@ -389,24 +651,35 @@ Page({
     return (recommendations || []).map((recommendation) => {
       const canteen = recommendation.canteen || {};
       const distance = distanceMeters(current, canteen);
-      const features = Array.isArray(canteen.features) ? canteen.features.slice(0, 3).join("、") : "";
+      const features = Array.isArray(canteen.features)
+        ? canteen.features.slice(0, 3).join("、")
+        : "";
 
       return {
         ...recommendation,
         canteen: {
           ...canteen,
           map_url: buildAmapMarkerUrl(canteen),
-          distance_text: distance === null ? "" : distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${distance} m`
+          distance_text:
+            distance === null
+              ? ""
+              : distance >= 1000
+                ? `${(distance / 1000).toFixed(1)} km`
+                : `${distance} m`,
         },
         display_reason:
           recommendation.reason ||
           [
-            recommendation.crowd ? `拥挤度：${recommendation.crowd.crowd_text}` : "实时拥挤度暂未获取",
+            recommendation.crowd
+              ? `拥挤度：${recommendation.crowd.crowd_text}`
+              : "实时拥挤度暂未获取",
             features ? `特色：${features}` : "",
-            recommendation.preference_count ? `历史偏好：${recommendation.preference_count} 次` : ""
+            recommendation.preference_count
+              ? `历史偏好：${recommendation.preference_count} 次`
+              : "",
           ]
             .filter(Boolean)
-            .join("；")
+            .join("；"),
       };
     });
   },
@@ -417,7 +690,7 @@ Page({
     return (cards || []).map((card) => {
       const next = {
         ...card,
-        data: card.data || {}
+        data: card.data || {},
       };
 
       if (next.type === "checklist" || next.type === "parent_checklist") {
@@ -425,17 +698,20 @@ Page({
           ...group,
           items: (group.items || []).map((item) => ({
             ...item,
-            checked: Boolean(checklistState[item.id])
-          }))
+            checked: Boolean(checklistState[item.id]),
+          })),
         }));
       }
 
       if (next.type === "calendar") {
-        next.data.display_url = next.data.calendar_url || next.data.pdf_url || "";
+        next.data.display_url =
+          next.data.calendar_url || next.data.pdf_url || "";
       }
 
       if (next.type === "route" && next.data.route) {
-        next.data.duration_minutes = Math.round(Number(next.data.route.duration || 0) / 60);
+        next.data.duration_minutes = Math.round(
+          Number(next.data.route.duration || 0) / 60,
+        );
       }
 
       if (next.type === "route") {
@@ -448,7 +724,9 @@ Page({
       }
 
       if (next.type === "dining" || next.type === "food_recommendation") {
-        next.data.recommendations = this.normalizeDiningRecommendations(next.data.recommendations);
+        next.data.recommendations = this.normalizeDiningRecommendations(
+          next.data.recommendations,
+        );
       }
 
       return next;
@@ -456,7 +734,10 @@ Page({
   },
 
   persistMessages(messages) {
-    wx.setStorageSync(STORAGE_KEY, messages.filter((message) => !message.thinking));
+    wx.setStorageSync(
+      STORAGE_KEY,
+      messages.filter((message) => !message.thinking),
+    );
   },
 
   async sendMessage() {
@@ -480,14 +761,14 @@ Page({
       id: `u_${Date.now()}`,
       role: "user",
       content: text,
-      cards: []
+      cards: [],
     };
     const thinkingMessage = {
       id: `t_${Date.now()}`,
       role: "assistant",
       content: "助手正在思考...",
       thinking: true,
-      cards: []
+      cards: [],
     };
     const messages = addUserMessage
       ? [...this.data.messages, userMessage, thinkingMessage]
@@ -497,50 +778,60 @@ Page({
       messages,
       inputText: "",
       sending: true,
-      error: ""
-    });
+      error: "",
+    }, () => this.scrollToBottom());
 
     try {
-      const location = options.location || (await this.getLocationIfNeeded(text));
+      const location =
+        options.location || (await this.getLocationIfNeeded(text));
       if (this.cancelRequested) {
         return;
       }
 
       const data = await this.requestChat({
         message: text,
+        session_id: this.data.currentSessionId || null,
         history: this.buildHistory(this.data.messages),
         profile: this.buildProfile(),
         location,
         dining_preferences: [],
-        model: this.data.modelOptions[this.data.modelIndex].value
+        model: this.data.modelOptions[this.data.modelIndex].value,
       });
 
       console.log("chat response", data);
       console.log("cards", data.cards);
 
-      const nextMessages = this.data.messages.filter((message) => !message.thinking);
+      const nextMessages = this.data.messages.filter(
+        (message) => !message.thinking,
+      );
       nextMessages.push({
         id: `a_${Date.now()}`,
         role: "assistant",
         content: data.answer || "",
         used_llm: Boolean(data.used_llm),
-        cards: this.normalizeCards(data.cards)
+        cards: this.normalizeCards(data.cards),
       });
 
       this.setData({
         messages: nextMessages,
-        sending: false
-      });
+        sending: false,
+        currentSessionId: data.session_id || this.data.currentSessionId,
+      }, () => this.scrollToBottom());
+      if (data.session_id) {
+        wx.setStorageSync(STORAGE_SESSION_KEY, data.session_id);
+      }
       this.persistMessages(nextMessages);
     } catch (error) {
       console.error("send chat failed", error);
-      const nextMessages = this.data.messages.filter((message) => !message.thinking);
+      const nextMessages = this.data.messages.filter(
+        (message) => !message.thinking,
+      );
       if (this.cancelRequested) {
         this.setData({
           messages: nextMessages,
           sending: false,
-          error: "已中止回答。"
-        });
+          error: "已中止回答。",
+        }, () => this.scrollToBottom());
         this.persistMessages(nextMessages);
         return;
       }
@@ -552,18 +843,18 @@ Page({
           role: "assistant",
           content: FRIENDLY_SERVICE_ERROR,
           used_llm: false,
-          cards: []
-        }
+          cards: [],
+        },
       ];
 
       this.setData({
         messages: failedMessages,
         sending: false,
-        error: FRIENDLY_SERVICE_ERROR
-      });
+        error: FRIENDLY_SERVICE_ERROR,
+      }, () => this.scrollToBottom());
       wx.showToast({
         title: FRIENDLY_SERVICE_ERROR,
-        icon: "none"
+        icon: "none",
       });
       this.persistMessages(failedMessages);
     }
@@ -576,17 +867,22 @@ Page({
 
     this.cancelRequested = true;
 
-    if (this.currentRequestTask && typeof this.currentRequestTask.abort === "function") {
+    if (
+      this.currentRequestTask &&
+      typeof this.currentRequestTask.abort === "function"
+    ) {
       this.currentRequestTask.abort();
       this.currentRequestTask = null;
     }
 
-    const nextMessages = this.data.messages.filter((message) => !message.thinking);
+    const nextMessages = this.data.messages.filter(
+      (message) => !message.thinking,
+    );
     this.setData({
       messages: nextMessages,
       sending: false,
-      error: "已中止回答。"
-    });
+      error: "已中止回答。",
+    }, () => this.scrollToBottom());
     this.persistMessages(nextMessages);
   },
 
@@ -600,19 +896,20 @@ Page({
       this.setData({ error: "请先点击定位，或在问题里说明起点。" });
       wx.showToast({
         title: "请先点击定位，或说明起点",
-        icon: "none"
+        icon: "none",
       });
       return;
     }
 
     await this.sendChatText(`从当前位置到${name}怎么走`, {
       addUserMessage: true,
-      location: this.data.currentLocation
+      location: this.data.currentLocation,
     });
   },
 
   toggleChecklistItem(event) {
     const id = event.currentTarget.dataset.id;
+    const checklistKey = event.currentTarget.dataset.checklistKey || "freshman_checklist";
     if (!id) {
       return;
     }
@@ -620,13 +917,14 @@ Page({
     const checklistState = loadChecklistState();
     checklistState[id] = !checklistState[id];
     saveChecklistState(checklistState);
+    this.saveChecklistProgress(checklistKey, id, Boolean(checklistState[id]));
 
     this.setData({
       messages: this.data.messages.map((message) => ({
         ...message,
-        cards: this.normalizeCards(message.cards)
-      }))
-    });
+        cards: this.normalizeCards(message.cards),
+      })),
+    }, () => this.scrollToBottom());
   },
 
   copyText(event) {
@@ -636,7 +934,7 @@ Page({
     }
 
     wx.setClipboardData({
-      data: text
+      data: text,
     });
-  }
+  },
 });

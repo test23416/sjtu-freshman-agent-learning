@@ -2,6 +2,7 @@
   "pages": [
     "pages/chat/chat"
   ],
+  "subPackages": [],
   "permission": {
     "scope.userLocation": {
       "desc": "用于根据当前位置规划校园路线"
@@ -17,5 +18,6 @@
     "backgroundColor": "#eef2f7"
   },
   "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
   "sitemapLocation": "sitemap.json"
 }
